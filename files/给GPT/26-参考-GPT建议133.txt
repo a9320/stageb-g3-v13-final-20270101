@@ -1,0 +1,101 @@
+# GPT建议133 · G3 v1.3 rev5 最终冻结审查
+（由用户转达；内容审查通过；S06 仍未授权）
+
+我先给出本轮审查边界：事件 C 的隔离恢复记录与 rev5 文档修订分开核验。即使事件 C 的六项复验和代理连通性证据成立，也只说明那次恢复按独立授权完成，不会改变 S06 的授权状态。
+
+我已先读完 00-说明与提问-rev5。接下来重点核对 GPT建议132 的两个 P0 是否真正闭环：发行版启动条款是否彻底取消自动恢复含义，以及目录 fsync 失败后是否确实无法留下可被误认作成功封存的 summary。
+
+# GPT建议133 · G3 v1.3 rev5 最终冻结审查
+内容审查通过
+S06 仍未授权
+
+我的裁定：rev5 通过最终冻结审查。可以进入 FINAL 文件名与 SHA 回填、冻结归档。本轮没有发现需要再开 rev6 的实质性缺陷。
+
+一、R5-01 / R5-02 审查
+| 审查项 | 裁定 | 核验结果 |
+| R5-01 §2.2 | PASS | 发行版启动后先只读核验；任一状态不符即 BLOCKED_ENV；恢复脚本需要独立、有效、未消耗授权。 |
+| R5-01 §3.8 | PASS | Gate 0 ②→③ 明确只读检查，恢复操作不能从历史流程描述中推导出授权。 |
+| R5-01 §3.9 / §7.2 | PASS | 六-A、事件 C 均标记为已消耗；S00 描述不构成恢复授权。 |
+| R5-01 授权草案 | PASS | 禁止复用已消耗授权、禁止将 §2.2 解释为恢复授权。 |
+| R5-02 原子封存 | PASS | 目录 fsync 已成为成功封存的必要条件；失败时清理临时文件、删除本次替换出的最终文件并抛出异常。 |
+| R5-02 F6 | PASS | 单独模拟目录 fsync 失败，结果为 sealed=false、finish_return=false、无最终 summary、无残留临时文件。 |
+
+R5-02 的关键实现
+我检查了 _write_json_atomic() 和 ZombieObserver.finish()：
+- os.replace() 后设置 replaced=True；
+- 目录 fsync 不再被 try/except pass 吞掉；
+- 目录 fsync 失败进入统一失败路径；
+- finish() 将异常记入 OBSERVER_SUMMARY_WRITE_FAILED；
+- sealed 最终由 seal_errors 决定，失败不能返回成功。
+F6 测试也不是简单地让所有 fsync 都失败，而是通过 fstat() 区分目录描述符，让文件 fsync 正常、目录 fsync 单独失败。这正好覆盖了 GPT建议132 要求补上的故障点。
+
+二、事件 C 隔离恢复
+记录审查通过
+我核对了独立事件记录、执行证据和 binding：
+- 执行前由 Windows 侧即时采集发行版状态：Ubuntu-24.04、docker-desktop 均为 Stopped，bench-pilot-disposable 为 Running。
+- 隔离脚本 SHA 与任务书记录一致。
+- apply_rc=0，六项复验 PASS。
+- rp_filter all/eth0 从 2/0 恢复为 0/0。
+- SO_MARK 0x1 的 allowlist 连通性检查为 4/4。
+- TcpExtIPReversePathFilter 保持 28。
+- 代理仍监听 127.0.0.1:18080，Docker Engine 未重启。
+- 两次前置中止记录保留，未混入成功执行记录。
+事件 C 和六-A 分开留档，binding 中 consumed=true、reuse_forbidden=true，处理正确。
+
+特别确认：事件 C 的授权已经消耗。它不构成后续任何一次隔离恢复的授权；未来若再次需要执行恢复脚本，必须重新申请独立授权。
+
+三、核验 4b：接受 fail-closed，不要求本轮修订
+安全策略接受
+当前现象是：
+- bench-pilot 内的 WSLInterop 条目缺失；
+- 内部调用 wsl.exe -l -v 返回 Exec format error；
+- precheck 将其归类为 WSL_LIST_UNAVAILABLE；
+- 最终 S06_PRECHECK=BLOCKED_ENV。
+这是正确的 fail-closed 行为。发行版状态无法确认时，不能把“无法读取”当成“Ubuntu 已停止”。
+
+我接受 rev5 当前核验 4b 的 fail-closed 设计，不要求为冻结再修改 precheck。
+
+未来若确实需要提高可用性，可以单独设计 Windows 侧发行版状态采集文件作为替代来源，但必须解决采集时间、新鲜度、文件身份、来源可信度，以及采集后到执行前的状态变化问题。不能仅仅因为 WSLInterop 不可用，就无条件信任一份旧状态文件。
+
+此外，干跑 #6 的三个 FAIL 并不意味着 rev5 设计失败：
+1. Windows 身份文件尚未写入；
+2. WSLInterop 不可用；
+3. R-D entitlement 尚未证明。
+三项都按预期阻止继续执行。尤其第三项是当前环境的明确阻塞，不应通过构建试探绕过。
+
+四、18:26–20:11 Ubuntu-24.04 的启动者
+这一点目前无法从现有证据确定。
+
+ext4.vhdx 的 mtime 可以支持“该发行版在这一时间段发生过写入活动”的判断，但不能证明：
+- 是谁启动了发行版；
+- 是用户手动启动、某个程序调用，还是其他自动化行为；
+- 精确启动和停止时刻。
+因此，不能把它归因于 ZCode、用户或某个具体应用。要确定启动者，需要 Windows 侧相应时间段的 WSL、进程创建或应用操作记录。
+
+你能确认一下，18:26 前后是否曾主动打开 Ubuntu-24.04，或者使用过可能自动启动它的程序吗？
+
+五、其余约束继续有效
+以下裁定全部延续 GPT建议132，不因 rev5 冻结而改变：
+| 项目 | 最终状态 |
+| Entitlement | R-D，BLOCKED_ENV |
+| docker-container builder | 不批准创建 |
+| Docker daemon 配置 | 不得修改 |
+| Keepalive PID 4476 | 不续期、不重启、不另起；自然到期 |
+| S06 v1.3 | NOT AUTHORIZED |
+| S07–S13 | NOT STARTED |
+| Docker 构建 | 未启动 |
+| v1.2 FINAL 与历史证据 | 保持只读 |
+
+六、冻结操作
+可以进入 FINAL 回填流程：
+1. 将任务书文件名改为正式 FINAL 文件名。
+2. 重新计算 FINAL 任务书 SHA-256。
+3. 回填版本绑定、授权草案及清单中对应的最终文件名和 SHA。
+4. 重新运行 SHA 链与机械一致性检查。
+5. 冻结归档，不再修改已冻结内容。
+
+审查边界：我已读取 GitHub 中的 rev5 任务书、driver、binding、授权草案、机械检查报告、单元测试输出和事件 C 证据。128/128、单元测试及实际隔离恢复结果属于提交证据；我没有在你的 Windows / WSL / Docker 环境中重新执行它们，也没有独立下载并重算 RAR 的 SHA-256。
+
+最终结论：G3 v1.3 rev5 内容审查通过，可以冻结。冻结只代表任务书版本定稿，不代表 S06 获得执行授权。
+
+这轮终于可以收住文档修订了。接下来先把 FINAL 归档好，至于真正的构建，仍然要等 entitlement 阻塞有了合规、独立的解决方案，再走新的授权流程。
